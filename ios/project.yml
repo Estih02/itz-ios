@@ -1,0 +1,50 @@
+name: ITz
+options:
+  bundleIdPrefix: app.itz
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    # Telegram application credentials. Placeholders only, never real values.
+    # Real values are injected at build time from GitHub Secrets or a local
+    # xcodebuild override, and never committed.
+    TD_API_ID: "0"
+    TD_API_HASH: ""
+
+targets:
+  ITz:
+    type: application
+    platform: iOS
+    sources:
+      - path: ITz
+        excludes:
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_NAME: ITz
+        PRODUCT_BUNDLE_IDENTIFIER: app.itz.messenger
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: ITz/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        SWIFT_OBJC_BRIDGING_HEADER: ITz/ITz-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/vendor/tdlib/include"
+        FRAMEWORK_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/vendor/tdlib"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - framework: vendor/tdlib/libtdjson.xcframework
+        embed: true

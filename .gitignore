@@ -1,0 +1,14 @@
+# Build output
+dist/
+scripts/tdlib/out/
+scripts/tdlib/third_party/
+ios/vendor/
+ios/ITz.xcodeproj/
+ios/build/
+
+# Credentials - never commit
+ios/Config/Secrets.xcconfig
+*.xcconfig.local
+
+# macOS
+.DS_Store

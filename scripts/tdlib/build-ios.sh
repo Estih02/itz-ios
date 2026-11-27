@@ -2,8 +2,7 @@
 # ITz - iOS-only TDLib XCFramework.
 # iOS device arm64 plus iOS simulator arm64 and x86_64.
 # Trimmed from tdlib/td example/ios/build.sh at
-# e7ac61dd69409c31b3c8c7367b33b07eecce701f. Upstream logic is unchanged;
-# only the platform list and the output layout differ.
+# e7ac61dd69409c31b3c8c7367b33b07eecce701f.
 #
 # Requires: Xcode, cmake, gperf. Run build-openssl-ios.sh first.
 set -eu
@@ -40,6 +39,7 @@ build_slice () {
   archs=$3
   build="$out_path/build-$slice"
   install="$out_path/install-$slice"
+  staged="$out_path/libs/$slice"
   openssl="$OPENSSL_ROOT/$slice"
 
   if [ ! -f "$openssl/lib/libcrypto.a" ]; then
@@ -47,8 +47,8 @@ build_slice () {
     exit 1
   fi
 
-  rm -rf "$build" "$install"
-  mkdir -p "$build" "$install"
+  rm -rf "$build" "$install" "$staged"
+  mkdir -p "$build" "$install" "$staged"
 
   echo "==> cmake $slice ($platform $archs)"
   (
@@ -70,8 +70,26 @@ build_slice () {
   echo "==> build $slice"
   ( cd "$build" && ZERO_AR_DATE=1 make -j"$JOBS" install )
 
-  install_name_tool -id @rpath/libtdjson.dylib "$install/lib/libtdjson.dylib"
-  lipo -info "$install/lib/libtdjson.dylib"
+  # CMake installs libtdjson.1.8.71.dylib plus an unversioned symlink
+  # libtdjson.dylib. xcodebuild copies a symlink verbatim, leaving a dangling
+  # link inside the XCFramework, so dereference it into a staging directory
+  # before packaging. This was the cause of the empty framework.
+  if [ ! -e "$install/lib/libtdjson.dylib" ]; then
+    echo "ERROR: $install/lib/libtdjson.dylib was not installed" >&2
+    ls -la "$install/lib" >&2
+    exit 1
+  fi
+  cp -L "$install/lib/libtdjson.dylib" "$staged/libtdjson.dylib"
+
+  if [ -L "$staged/libtdjson.dylib" ] || [ ! -f "$staged/libtdjson.dylib" ]; then
+    echo "ERROR: $staged/libtdjson.dylib is not a real file" >&2
+    exit 1
+  fi
+
+  install_name_tool -id @rpath/libtdjson.dylib "$staged/libtdjson.dylib"
+  echo "--- $slice staged library:"
+  lipo -info "$staged/libtdjson.dylib"
+  ls -l "$staged/libtdjson.dylib"
 }
 
 build_slice ios      OS        arm64
@@ -80,9 +98,21 @@ build_slice ios-sim  SIMULATOR "$SIM_ARCHS"
 echo "==> assembling libtdjson.xcframework"
 rm -rf "$out_path/libtdjson.xcframework"
 xcodebuild -create-xcframework \
-  -library "$out_path/install-ios/lib/libtdjson.dylib" \
-  -library "$out_path/install-ios-sim/lib/libtdjson.dylib" \
+  -library "$out_path/libs/ios/libtdjson.dylib" \
+  -library "$out_path/libs/ios-sim/libtdjson.dylib" \
   -output "$out_path/libtdjson.xcframework"
+
+# Fail here, not in the app job, if a slice did not survive packaging.
+for slice in ios-arm64 ios-arm64_x86_64-simulator; do
+  slice_lib="$out_path/libtdjson.xcframework/$slice/libtdjson.dylib"
+  if [ ! -f "$slice_lib" ]; then
+    echo "ERROR: XCFramework is missing $slice/libtdjson.dylib" >&2
+    find "$out_path/libtdjson.xcframework" -maxdepth 3 >&2
+    exit 1
+  fi
+  echo "--- $slice:"
+  lipo -info "$slice_lib"
+done
 
 # The XCFramework carries binaries only, so the headers ship beside it.
 rm -rf "$out_path/include"
@@ -99,4 +129,5 @@ cp -R "$out_path/libtdjson.xcframework" "$dist_path/"
 cp -R "$out_path/include" "$dist_path/"
 
 echo "==> done"
+du -sh "$dist_path"
 ls "$dist_path"

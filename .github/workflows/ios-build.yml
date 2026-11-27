@@ -1,0 +1,136 @@
+name: iOS Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_rebuild_tdlib:
+        description: Rebuild TDLib even if the cache is warm
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  TD_COMMIT: e7ac61dd69409c31b3c8c7367b33b07eecce701f
+  IOS_MIN: "16.0"
+  JOBS: "3"
+
+jobs:
+  tdlib:
+    name: TDLib XCFramework
+    runs-on: macos-15
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore cached TDLib
+        id: cache
+        if: inputs.force_rebuild_tdlib == false
+        uses: actions/cache@v4
+        with:
+          path: dist
+          key: tdlib-${{ env.TD_COMMIT }}-${{ hashFiles('scripts/tdlib/**') }}
+
+      - name: Install build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: brew install gperf cmake
+
+      - name: Check out TDLib at the pinned commit
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          git init -q tdlib-src
+          cd tdlib-src
+          git remote add origin https://github.com/tdlib/td.git
+          git fetch -q --depth 1 origin "$TD_COMMIT" || git fetch -q origin
+          git checkout -q "$TD_COMMIT"
+          git log -1 --format='pinned %H %ad %s'
+
+      - name: Build OpenSSL for iOS
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          export PATCH="$GITHUB_WORKSPACE/tdlib-src/example/ios/Python-Apple-support.patch"
+          sh scripts/tdlib/build-openssl-ios.sh
+
+      - name: Build TDLib for iOS
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          export TD_SRC="$GITHUB_WORKSPACE/tdlib-src"
+          sh scripts/tdlib/build-ios.sh
+
+      - name: Validate the XCFramework
+        run: |
+          set -eu
+          test -d dist/libtdjson.xcframework
+          test -f dist/include/td/telegram/td_json_client.h
+          find dist/libtdjson.xcframework -name '*.dylib' -exec lipo -info {} \;
+          du -sh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tdlib-xcframework
+          path: dist
+          retention-days: 14
+
+  app:
+    name: ITz app (unsigned simulator build)
+    needs: tdlib
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore cached TDLib
+        uses: actions/cache/restore@v4
+        with:
+          path: dist
+          key: tdlib-${{ env.TD_COMMIT }}-${{ hashFiles('scripts/tdlib/**') }}
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Place TDLib in the app
+        run: |
+          set -eu
+          test -d dist/libtdjson.xcframework
+          mkdir -p ios/vendor/tdlib
+          cp -R dist/libtdjson.xcframework ios/vendor/tdlib/
+          cp -R dist/include ios/vendor/tdlib/
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: |
+          set -eu
+          xcodegen generate
+          xcodebuild -list -project ITz.xcodeproj
+
+      - name: Build for the simulator without signing
+        working-directory: ios
+        run: |
+          set -eu
+          xcodebuild \
+            -project ITz.xcodeproj \
+            -scheme ITz \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the app
+        run: |
+          set -eu
+          cd ios/build/Build/Products/Debug-iphonesimulator
+          zip -qry "$GITHUB_WORKSPACE/ITz-simulator.zip" ITz.app
+          ls -lh "$GITHUB_WORKSPACE/ITz-simulator.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: itz-app-simulator
+          path: ITz-simulator.zip
+          retention-days: 14

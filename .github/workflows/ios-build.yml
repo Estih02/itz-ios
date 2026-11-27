@@ -66,7 +66,15 @@ jobs:
           set -eu
           test -d dist/libtdjson.xcframework
           test -f dist/include/td/telegram/td_json_client.h
-          find dist/libtdjson.xcframework -name '*.dylib' -exec lipo -info {} \;
+          for slice in ios-arm64 ios-arm64_x86_64-simulator; do
+            lib="dist/libtdjson.xcframework/$slice/libtdjson.dylib"
+            test -f "$lib"
+            file "$lib" | grep -q 'Mach-O'
+            lipo -info "$lib"
+            size=$(stat -f%z "$lib")
+            echo "$slice: $size bytes"
+            test "$size" -gt 1000000
+          done
           du -sh dist
 
       - uses: actions/upload-artifact@v4
